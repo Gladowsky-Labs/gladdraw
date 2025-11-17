@@ -1,0 +1,27 @@
+/* App.css */
+html,
+body,
+#root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden; /* Prevent body scroll */
+}
+
+.app {
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.app-content {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+}
+
+/* Ensure Excalidraw fills the space */
+.app-content > div {
+    height: 100%;
+}
