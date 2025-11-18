@@ -1,9 +1,10 @@
 import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types/types";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const RECENT_FILES_KEY = "gldraw-recent-files";
 const MAX_RECENT_FILES = 10;
@@ -21,6 +22,7 @@ export default function App() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [recentFiles, setRecentFiles] = useState<RecentFile[]>([]);
   const isSavingRef = useRef(false);
+  const isLoadingRef = useRef(false);
 
   // Load recent files from localStorage
   useEffect(() => {
@@ -49,7 +51,7 @@ export default function App() {
   };
 
   // Handle file open
-  const handleOpen = async () => {
+  const handleOpen = useCallback(async () => {
     try {
       const selected = await open({
         multiple: false,
@@ -66,6 +68,7 @@ export default function App() {
         const sceneData = JSON.parse(content);
 
         if (excalidrawAPI) {
+          isLoadingRef.current = true;
           excalidrawAPI.updateScene({
             elements: sceneData.elements || [],
             appState: sceneData.appState || {},
@@ -75,50 +78,21 @@ export default function App() {
         setCurrentFilePath(selected);
         setHasUnsavedChanges(false);
         addRecentFile(selected);
+
+        // Keep isLoadingRef true briefly to ignore onChange events from updateScene
+        setTimeout(() => {
+          isLoadingRef.current = false;
+        }, 100);
       }
     } catch (error) {
       console.error("Failed to open file:", error);
       alert(`Failed to open file: ${error}`);
+      isLoadingRef.current = false;
     }
-  };
+  }, [excalidrawAPI, recentFiles]);
 
-  // Handle save
-  const handleSave = async () => {
-    if (!excalidrawAPI) return;
-
-    try {
-      if (currentFilePath) {
-        // Save to existing file
-        isSavingRef.current = true;
-        const elements = excalidrawAPI.getSceneElements();
-        const appState = excalidrawAPI.getAppState();
-        const content = JSON.stringify({
-          elements,
-          appState: {
-            viewBackgroundColor: appState.viewBackgroundColor,
-            gridSize: appState.gridSize,
-          },
-        }, null, 2);
-
-        await invoke("save_file", { path: currentFilePath, content });
-        setHasUnsavedChanges(false);
-        // Keep isSavingRef true for a short time to ignore onChange
-        setTimeout(() => {
-          isSavingRef.current = false;
-        }, 100);
-      } else {
-        // No current file, use Save As
-        await handleSaveAs();
-      }
-    } catch (error) {
-      console.error("Failed to save file:", error);
-      alert(`Failed to save file: ${error}`);
-      isSavingRef.current = false;
-    }
-  };
-
-  // Handle save as
-  const handleSaveAs = async () => {
+  // Handle save as (needs to be defined before handleSave since handleSave calls it)
+  const handleSaveAs = useCallback(async () => {
     if (!excalidrawAPI) return;
 
     try {
@@ -158,10 +132,45 @@ export default function App() {
       alert(`Failed to save file: ${error}`);
       isSavingRef.current = false;
     }
-  };
+  }, [excalidrawAPI, currentFilePath, recentFiles]);
+
+  // Handle save
+  const handleSave = useCallback(async () => {
+    if (!excalidrawAPI) return;
+
+    try {
+      if (currentFilePath) {
+        // Save to existing file
+        isSavingRef.current = true;
+        const elements = excalidrawAPI.getSceneElements();
+        const appState = excalidrawAPI.getAppState();
+        const content = JSON.stringify({
+          elements,
+          appState: {
+            viewBackgroundColor: appState.viewBackgroundColor,
+            gridSize: appState.gridSize,
+          },
+        }, null, 2);
+
+        await invoke("save_file", { path: currentFilePath, content });
+        setHasUnsavedChanges(false);
+        // Keep isSavingRef true for a short time to ignore onChange
+        setTimeout(() => {
+          isSavingRef.current = false;
+        }, 100);
+      } else {
+        // No current file, use Save As
+        await handleSaveAs();
+      }
+    } catch (error) {
+      console.error("Failed to save file:", error);
+      alert(`Failed to save file: ${error}`);
+      isSavingRef.current = false;
+    }
+  }, [excalidrawAPI, currentFilePath, handleSaveAs]);
 
   // Handle new file
-  const handleNew = async () => {
+  const handleNew = useCallback(async () => {
     if (hasUnsavedChanges) {
       const confirmed = confirm(
         "You have unsaved changes. Do you want to discard them?"
@@ -170,19 +179,26 @@ export default function App() {
     }
 
     if (excalidrawAPI) {
+      isLoadingRef.current = true;
       excalidrawAPI.resetScene();
     }
     setCurrentFilePath(null);
     setHasUnsavedChanges(false);
-  };
+
+    // Keep isLoadingRef true briefly to ignore onChange events from resetScene
+    setTimeout(() => {
+      isLoadingRef.current = false;
+    }, 100);
+  }, [excalidrawAPI, hasUnsavedChanges]);
 
   // Handle recent file open
-  const handleOpenRecent = async (path: string) => {
+  const handleOpenRecent = useCallback(async (path: string) => {
     try {
       const content = await invoke<string>("read_file", { path });
       const sceneData = JSON.parse(content);
 
       if (excalidrawAPI) {
+        isLoadingRef.current = true;
         excalidrawAPI.updateScene({
           elements: sceneData.elements || [],
           appState: sceneData.appState || {},
@@ -192,11 +208,17 @@ export default function App() {
       setCurrentFilePath(path);
       setHasUnsavedChanges(false);
       addRecentFile(path);
+
+      // Keep isLoadingRef true briefly to ignore onChange events from updateScene
+      setTimeout(() => {
+        isLoadingRef.current = false;
+      }, 100);
     } catch (error) {
       console.error("Failed to open recent file:", error);
       alert(`Failed to open file: ${error}`);
+      isLoadingRef.current = false;
     }
-  };
+  }, [excalidrawAPI, recentFiles]);
 
   // Track changes
   useEffect(() => {
@@ -204,10 +226,10 @@ export default function App() {
 
     // Listen for changes
     const unsubscribe = excalidrawAPI.onChange(() => {
-      // Don't mark as unsaved if we're currently saving
-      if (isSavingRef.current) return;
+      // Don't mark as unsaved if we're currently saving or loading
+      if (isSavingRef.current || isLoadingRef.current) return;
 
-      if (currentFilePath !== null || excalidrawAPI.getSceneElements().length > 0) {
+      if (excalidrawAPI.getSceneElements().length > 0) {
         setHasUnsavedChanges(true);
       }
     });
@@ -215,7 +237,7 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [excalidrawAPI, currentFilePath]);
+  }, [excalidrawAPI]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -237,7 +259,25 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [excalidrawAPI, currentFilePath, hasUnsavedChanges]);
+  }, [handleSave, handleSaveAs, handleOpen, handleNew]);
+
+  // Update window title
+  useEffect(() => {
+    const updateWindowTitle = async () => {
+      const fileName = currentFilePath
+        ? currentFilePath.split("/").pop() || "Untitled"
+        : "Untitled";
+      const title = `${fileName}${hasUnsavedChanges ? " *" : ""} - gldraw`;
+
+      try {
+        await getCurrentWindow().setTitle(title);
+      } catch (error) {
+        console.error("Failed to set window title:", error);
+      }
+    };
+
+    updateWindowTitle();
+  }, [currentFilePath, hasUnsavedChanges]);
 
   const fileName = currentFilePath
     ? currentFilePath.split("/").pop() || "Untitled"
